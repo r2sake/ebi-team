@@ -20,6 +20,7 @@ import { FixedEbiManager } from "./fixedEbi.ts";
 import { createControlApi, type GeneralizedSpawnParams } from "./control.ts";
 import { UsageStore } from "./usageStore.ts";
 import { ViewerRegistry } from "./viewerRegistry.ts";
+import { Auth, isLoopbackHost } from "./auth.ts";
 import {
   type ClientMessage,
   type ServerMessage,
@@ -80,6 +81,11 @@ const spawnConfig: SpawnConfig = {
   idleThresholdMs: IDLE_THRESHOLD_MS,
   scrollbackBytes: SCROLLBACK_BYTES,
 };
+
+// ===== アプリ層認証（既定 OFF）=====
+// EBI_ACCESS_TOKEN 未設定なら enabled=false で従来挙動に完全互換。設定時のみ
+// HTTP(?token→cookie 昇格)・WS(upgrade で cookie/Origin 検証)・非 loopback 制御API を保護する。
+const auth = Auth.fromEnv();
 
 // notification 注入方式（mcp notifications/claude/channel）の郵便受け。
 // 各エビの制御MCP ブリッジ（src/mcp/control-server.ts）が /control/subscribe に long-poll し、
@@ -262,11 +268,17 @@ const controlApi = createControlApi({
     broadcastViewers();
     return rec;
   },
+  // 認証コンテキスト（非 loopback 制御API の remoteAddr + トークンガード用）。
+  auth,
 });
 
 const httpServer = createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", "http://127.0.0.1");
   const urlPath = url.pathname;
+  // 認証 ON 時: どの HTTP 経路でも初回 ?token を検証し、一致すれば cookie セッションへ昇格する
+  //（B 案）。以後の静的配信・WS・制御API は cookie で認証できる。認証 OFF なら null で no-op。
+  const setCookie = auth.maybePromote(req, url.searchParams);
+  if (setCookie) res.setHeader("Set-Cookie", setCookie);
   // 制御API（/control/*）を最優先で処理する。該当すれば静的配信へは進まない。
   if (await controlApi(req, res, urlPath, url.searchParams)) return;
   let filePath = join(CLIENT_DIST, normalize(urlPath === "/" ? "/index.html" : urlPath));
@@ -288,7 +300,49 @@ const httpServer = createServer(async (req, res) => {
 });
 
 // ===== WebSocket =====
-const wss = new WebSocketServer({ server: httpServer, path: "/ws" });
+// noServer 化し、httpServer の upgrade で「Origin 許可＋cookie 認証」を検証してから
+// handleUpgrade する（フェイルクローズ）。未認証/不許可 Origin は 101 を返さず socket を破棄する。
+// 認証 OFF（EBI_ACCESS_TOKEN 未設定）時は検証をスキップし従来どおり全接続を受理する。
+const wss = new WebSocketServer({ noServer: true });
+
+/** upgrade を確立させず HTTP エラーを書いて socket を破棄する（101 を返さない）。 */
+function rejectUpgrade(socket: import("node:stream").Duplex, code: number, reason: string): void {
+  try {
+    socket.write(`HTTP/1.1 ${code} ${reason}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+  } catch {
+    /* ignore */
+  }
+  socket.destroy();
+}
+
+httpServer.on("upgrade", (req, socket, head) => {
+  let pathname = "/";
+  try {
+    pathname = new URL(req.url ?? "/", "http://127.0.0.1").pathname;
+  } catch {
+    /* fallthrough → 破棄 */
+  }
+  // WS は /ws のみ。それ以外の upgrade は破棄する。
+  if (pathname !== "/ws") {
+    rejectUpgrade(socket, 404, "Not Found");
+    return;
+  }
+  if (auth.enabled) {
+    // Origin 照合（DNS rebinding / CSRF 対策）。不許可は 403 で即破棄。
+    if (!auth.isOriginAllowed(req.headers.origin, req.headers.host)) {
+      rejectUpgrade(socket, 403, "Forbidden");
+      return;
+    }
+    // cookie セッション（or ?token フォールバック）認証。未認証は 401 で即破棄。
+    if (!auth.isRequestAuthenticated(req)) {
+      rejectUpgrade(socket, 401, "Unauthorized");
+      return;
+    }
+  }
+  wss.handleUpgrade(req, socket, head, (ws) => {
+    wss.emit("connection", ws, req);
+  });
+});
 
 wss.on("connection", (ws) => {
   clients.add(ws);
@@ -751,9 +805,32 @@ async function loadAndRegisterCustomRoles(): Promise<void> {
 // spawn 要求（WS / 制御API いずれも）を受け付ける前にカスタム役割を確定させる。
 await loadAndRegisterCustomRoles();
 
+// ===== A5 公開モードのオプトイン（起動ガード・フェイルクローズの最終弁）=====
+// 非 loopback bind（EBI_HOST を 0.0.0.0 等に変更）かつトークン未設定なら、うっかり無認証公開を
+// 構造的に潰すため起動を拒否する。loopback（既定）ならトークン不要で従来どおり起動する。
+const bindIsLoopback = isLoopbackHost(HOST);
+if (!bindIsLoopback && !auth.enabled) {
+  console.error(
+    "\n[ebi-team] 起動を拒否しました（安全ガード）:\n" +
+      `  EBI_HOST=${HOST} は非 loopback（公開）bind ですが、EBI_ACCESS_TOKEN が未設定です。\n` +
+      "  無認証のまま外部公開されるのを防ぐため起動を中止します。\n" +
+      "  対処: 公開する場合は EBI_ACCESS_TOKEN を設定してください（アプリ層認証が有効化されます）。\n" +
+      "        ローカルのみで使う場合は EBI_HOST を 127.0.0.1（既定）に戻してください。\n",
+  );
+  process.exit(1);
+}
+
 // ===== 起動 / 終了処理 =====
 httpServer.listen(PORT, HOST, () => {
   console.log(`[ebi-team] サーバ起動: http://${HOST}:${PORT}  (WS: ws://${HOST}:${PORT}/ws)`);
+  console.log(
+    `[ebi-team] bind: ${bindIsLoopback ? "loopback（ローカル限定）" : "公開（非 loopback）"} / ${auth.describeStartup()}`,
+  );
+  if (!bindIsLoopback) {
+    console.warn(
+      "[ebi-team] ⚠ 非 loopback bind で公開中です。前段に Cloudflare Access 等の経路認証を必ず併用してください。",
+    );
+  }
   console.log(`[ebi-team] 制御API: http://${HOST}:${PORT}/control/*  (loopback 限定)`);
   console.log(`[ebi-team] spawn コマンド: ${COMMAND} ${COMMAND_ARGS.join(" ")}`.trim());
   console.log(`[ebi-team] デフォルト cwd: ${DEFAULT_CWD}`);

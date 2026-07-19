@@ -11,6 +11,8 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Registry } from "./registry.ts";
 import type { MailboxMessage } from "./mailbox.ts";
+import type { Auth } from "./auth.ts";
+import { isLoopbackAddr } from "./auth.ts";
 import { BROADCAST_TARGET, type AgentMode, type AgentKind, type ViewerRecord } from "../shared/protocol.ts";
 
 /**
@@ -111,6 +113,11 @@ export interface ControlDeps {
    * 検証失敗（許可ルート外/拡張子/サイズ/不存在）は throw（呼び出し側で 400 に振り分ける）。
    */
   openViewer: (path: string, title?: string) => Promise<ViewerRecord>;
+  /**
+   * アプリ層認証コンテキスト。制御API の remoteAddr + トークン明示ガードに使う。
+   * 認証 OFF（enabled=false）のときはガードしない（従来どおり loopback 前提）。
+   */
+  auth: Auth;
 }
 
 /** JSON レスポンスを返すヘルパー。 */
@@ -173,7 +180,7 @@ function agentSummary(registry: Registry) {
  * false の場合、呼び出し側（index.ts）は従来どおり静的配信などにフォールバックする。
  */
 export function createControlApi(deps: ControlDeps) {
-  const { registry, spawnAgent, inject, sendMessage, broadcastRegistry, summarize, ingestUsage, subscribe, openViewer } = deps;
+  const { registry, spawnAgent, inject, sendMessage, broadcastRegistry, summarize, ingestUsage, subscribe, openViewer, auth } = deps;
 
   return async function handleControl(
     req: IncomingMessage,
@@ -184,6 +191,22 @@ export function createControlApi(deps: ControlDeps) {
     if (!pathname.startsWith("/control/")) return false;
 
     const method = req.method ?? "GET";
+
+    // ---- A4: remoteAddr + トークン明示ガード ----
+    // 制御API は「loopback だから安全」の暗黙前提に依存していた。EBI_HOST を非 loopback に
+    // 変えた瞬間の無防備化を防ぐため、認証 ON 時は remoteAddress を明示チェックする:
+    //   - loopback からの接続 → 従来どおりトークン免除（master 仲介の stdio MCP を壊さない）。
+    //   - 非 loopback からの接続 → トークン（cookie / ?token / X-Ebi-Token ヘッダ）必須。不一致は 403。
+    // 認証 OFF 時はガードしない（A5 の起動ガードにより、そもそも非 loopback bind はできない）。
+    if (auth.enabled && !isLoopbackAddr(req.socket.remoteAddress)) {
+      const headerToken = req.headers["x-ebi-token"];
+      const provided = Array.isArray(headerToken) ? headerToken[0] : headerToken;
+      const authed = auth.isRequestAuthenticated(req) || auth.verifyToken(provided);
+      if (!authed) {
+        sendJson(res, 403, { error: "認証が必要です（非 loopback からの制御APIアクセス）" });
+        return true;
+      }
+    }
 
     try {
       // ---- GET /control/agents ----

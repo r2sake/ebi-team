@@ -75,6 +75,25 @@ function selectionExists(id: string | null): boolean {
   return id === DASHBOARD_ID || panes.has(id) || viewers.some((v) => v.id === id);
 }
 
+// ===== 認証: 初回 ?token の cookie 昇格 + URL からの除去（B 案・クライアント最小対応）=====
+// サーバは任意の HTTP 応答で ?token を検証し Set-Cookie(HttpOnly) を返す。初回ロードの HTML 応答で
+// 既に cookie 昇格は済んでいるので、ここでは URL から token を消してブックマーク/履歴/リファラに
+// 残さないようにするだけでよい（HttpOnly cookie は JS から読めない＝以後の WS も cookie で認証される）。
+// 認証エラーの本格 UI（パスコード画面）は W2（B6）スコープ。ここでは URL 除去に留める。
+function promoteTokenFromUrl(): void {
+  try {
+    const url = new URL(location.href);
+    if (url.searchParams.has("token")) {
+      url.searchParams.delete("token");
+      // token を消した URL へ差し替える（リロードは発生させない）。
+      history.replaceState(null, "", url.pathname + url.search + url.hash);
+    }
+  } catch {
+    /* ignore */
+  }
+}
+promoteTokenFromUrl();
+
 // ===== WebSocket 接続（自動再接続つき）=====
 let ws: WebSocket | null = null;
 let reconnectTimer: number | null = null;
