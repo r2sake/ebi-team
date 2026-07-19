@@ -87,6 +87,19 @@ const spawnConfig: SpawnConfig = {
 // HTTP(?token→cookie 昇格)・WS(upgrade で cookie/Origin 検証)・非 loopback 制御API を保護する。
 const auth = Auth.fromEnv();
 
+// ===== 閲覧専用（readonly）モード（A6）=====
+// EBI_READONLY 有効時、WS の書込み系メッセージ（input/spawn/kill/setMode）と、制御API の
+// 状態変更系エンドポイント（spawn/kill/setMode/inject/reverse-inject/send）をサーバ側で強制拒否する。
+// 表示系（scrollback/registry/subscribe/summarize/usage/viewer）は許可。
+// loopback からの接続も一貫して readonly（master 仲介 MCP でも書込みは通さない＝「凍結」した閲覧配信）。
+// クライアントの UI 出し分け（capabilities.readonly）は補助であり、拒否の本体はここ（サーバ強制）。
+function parseBoolEnv(v: string | undefined): boolean {
+  return /^(1|true|yes|on)$/i.test((v ?? "").trim());
+}
+const READONLY = parseBoolEnv(process.env.EBI_READONLY);
+/** readonly 時に WS で拒否する書込み系メッセージ type。 */
+const READONLY_BLOCKED_WS = new Set<ClientMessage["type"]>(["spawn", "kill", "input", "setMode"]);
+
 // notification 注入方式（mcp notifications/claude/channel）の郵便受け。
 // 各エビの制御MCP ブリッジ（src/mcp/control-server.ts）が /control/subscribe に long-poll し、
 // ここに push されたメッセージを受け取って自分のセッションへ notification として注入する。
@@ -244,6 +257,7 @@ const MIME: Record<string, string> = {
 // inject はここで registry.resolveAndInject をラップする（WS 経由と同ロジック）。
 const controlApi = createControlApi({
   registry,
+  readonly: READONLY,
   spawnAgent,
   inject: (to, from, message) => registry.resolveAndInject(to, from, message),
   sendMessage,
@@ -347,7 +361,7 @@ httpServer.on("upgrade", (req, socket, head) => {
 wss.on("connection", (ws) => {
   clients.add(ws);
   // 接続直後にサーバ能力（監督が有効か）を送る。クライアントはこれで要約 UI の出し分けをする。
-  send(ws, { type: "capabilities", supervisor: supervisor.enabled });
+  send(ws, { type: "capabilities", supervisor: supervisor.enabled, readonly: READONLY });
   // 接続直後に現在の registry を送る。
   send(ws, { type: "registry", agents: registry.list() });
   // 接続直後に現在の使用状況スナップショットも送る（ダッシュボードの初期表示用）。
@@ -385,6 +399,13 @@ function idsOf(msg: SubscribeMessage | UnsubscribeMessage): string[] {
 }
 
 function handleClientMessage(ws: WebSocket, msg: ClientMessage): void {
+  // 閲覧専用モード（A6）: 書込み系メッセージはサーバ側で拒否し notice を返す。
+  // クライアントの disable 出し分けに依存しない実強制（改造クライアント・直接 WS も塞ぐ）。
+  if (READONLY && READONLY_BLOCKED_WS.has(msg.type)) {
+    const id = (msg as { id?: string }).id ?? "-";
+    send(ws, { type: "notice", id, text: "閲覧専用モード（EBI_READONLY）のため、この操作は拒否されました" });
+    return;
+  }
   switch (msg.type) {
     case "spawn": {
       void handleSpawn(ws, msg);
@@ -825,6 +846,9 @@ httpServer.listen(PORT, HOST, () => {
   console.log(`[ebi-team] サーバ起動: http://${HOST}:${PORT}  (WS: ws://${HOST}:${PORT}/ws)`);
   console.log(
     `[ebi-team] bind: ${bindIsLoopback ? "loopback（ローカル限定）" : "公開（非 loopback）"} / ${auth.describeStartup()}`,
+  );
+  console.log(
+    `[ebi-team] readonly（閲覧専用）: ${READONLY ? "有効（input/spawn/kill/setMode/inject 系をサーバ拒否）" : "無効"}`,
   );
   if (!bindIsLoopback) {
     console.warn(

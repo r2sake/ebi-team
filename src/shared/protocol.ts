@@ -265,6 +265,13 @@ export interface CapabilitiesMessage {
   type: "capabilities";
   /** 監督・要約機能が有効か（＝サブスクの claude CLI が使えるか）。 */
   supervisor: boolean;
+  /**
+   * 閲覧専用（readonly）モードか（EBI_READONLY 有効）。
+   * true のときサーバは input/spawn/kill/setMode 等の書込み系を強制拒否する。
+   * クライアントはこれを受けて composer・spawn UI 等の書込み UI を disable する
+   * （UI の出し分けはあくまで補助であり、拒否の本体はサーバ側の強制）。
+   */
+  readonly: boolean;
 }
 
 /** ダッシュボード: エビ 1 体分の使用状況（cost/context/model）。 */

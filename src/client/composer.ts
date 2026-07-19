@@ -41,6 +41,8 @@ export class Composer {
   private collapsed = false;
   /** 送信先 agent id（null なら送信不可＝disable）。 */
   private targetId: string | null = null;
+  /** 閲覧専用（サーバ readonly）モード。true の間は送信先に関わらず常に disable。 */
+  private readonlyMode = false;
   /** 送信履歴（↑↓で呼び戻す）。最大 50 件。 */
   private readonly history: string[] = [];
   /** 履歴参照位置（-1 は「履歴を見ていない＝入力中」）。 */
@@ -98,11 +100,24 @@ export class Composer {
   /** 送信先エビを設定する。null（viewer/dashboard 選択中など）なら送信を無効化。 */
   setTarget(id: string | null): void {
     this.targetId = id;
-    const disabled = id === null;
+    const disabled = this.readonlyMode || id === null;
     this.textarea.disabled = disabled;
     this.sendBtn.disabled = disabled;
     this.el.classList.toggle("no-target", disabled);
-    this.targetLabel.textContent = id ? `→ ${id}` : "送信先のエビを選択してください";
+    this.targetLabel.textContent = this.readonlyMode
+      ? "閲覧専用モード（送信は無効です）"
+      : id
+        ? `→ ${id}`
+        : "送信先のエビを選択してください";
+  }
+
+  /**
+   * 閲覧専用（サーバ readonly）モードを設定する。true の間は送信先に関わらず送信不可。
+   * サーバ側でも書込みは拒否されるため、これは UI 上の明示（誤操作防止）。
+   */
+  setReadonly(ro: boolean): void {
+    this.readonlyMode = ro;
+    this.setTarget(this.targetId); // disable 状態とラベルを再適用。
   }
 
   /** 折りたたみ状態を切り替える。 */

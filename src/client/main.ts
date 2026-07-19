@@ -71,6 +71,22 @@ let activeId: string | null = null;
 let pendingSelectId: string | null = null;
 // 監督・要約機能が有効か（サーバの capabilities = サブスク claude CLI の有無で決まる）。
 let supervisorEnabled = false;
+// 閲覧専用（サーバ readonly = EBI_READONLY）モードか。capabilities で通知される。
+// true のとき composer / spawn UI 等の書込み UI を disable する（拒否の本体はサーバ側）。
+let readonlyEnabled = false;
+
+/** 閲覧専用モードを UI に反映する（composer 無効化＋spawn UI 無効化）。 */
+function applyReadonly(ro: boolean): void {
+  composer.setReadonly(ro);
+  // spawn 系コントロールを無効化する（サーバも spawn を拒否するため送っても通らない）。
+  spawnBtn.disabled = ro;
+  spawnCwd.disabled = ro;
+  spawnUseWorktree.disabled = ro;
+  spawnRepo.disabled = ro;
+  spawnBranch.disabled = ro;
+  spawnFollow.disabled = ro;
+  spawnBtn.title = ro ? "閲覧専用モードのため spawn は無効です" : "";
+}
 
 /** 現在 active な viewer レコード（activeId が viewer id のとき）。無ければ null。 */
 function activeViewer(): ViewerRecord | null {
@@ -204,6 +220,11 @@ function handleServerMessage(msg: ServerMessage): void {
         rebuildPanes();
       } else {
         supervisorEnabled = msg.supervisor;
+      }
+      // 閲覧専用モードを UI に反映（capabilities は接続/再接続時に届く）。
+      if (msg.readonly !== readonlyEnabled) {
+        readonlyEnabled = msg.readonly;
+        applyReadonly(readonlyEnabled);
       }
       break;
     case "summary":

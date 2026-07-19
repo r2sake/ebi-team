@@ -49,7 +49,7 @@ function firstExternalIpv4() {
 }
 
 /** ebi-team サーバを 1 つ起動する。extraEnv で EBI_ACCESS_TOKEN 等を上書き。 */
-function startServer({ port, host, token, allowedOrigins, tag }) {
+function startServer({ port, host, token, allowedOrigins, readonly, tag }) {
   const env = {
     ...process.env,
     EBI_PORT: String(port),
@@ -65,6 +65,8 @@ function startServer({ port, host, token, allowedOrigins, tag }) {
   else delete env.EBI_ACCESS_TOKEN;
   if (allowedOrigins) env.EBI_ALLOWED_ORIGINS = allowedOrigins;
   else delete env.EBI_ALLOWED_ORIGINS;
+  if (readonly) env.EBI_READONLY = "1";
+  else delete env.EBI_READONLY;
   const srv = spawn("node", ["--import", "tsx", "src/server/index.ts"], {
     cwd: root,
     env,
@@ -95,6 +97,37 @@ function tryWs(port, { cookie, origin, tokenQuery } = {}) {
     ws.on("error", () => { clearTimeout(timer); done(false); });
     ws.on("unexpected-response", () => { clearTimeout(timer); done(false); });
     ws.on("close", () => { clearTimeout(timer); done(false); });
+  });
+}
+
+/**
+ * WS を確立し、初回 registry 受信後に sendMsg を 1 本送って、以後 waitMs 間に届いた
+ * サーバメッセージを配列で返す（readonly の拒否 notice / 許可応答の検証用）。
+ */
+function wsCollect(port, { sendMsg, waitMs = 1200, cookie, origin } = {}) {
+  return new Promise((resolve2) => {
+    const headers = {};
+    if (cookie) headers.Cookie = cookie;
+    if (origin) headers.Origin = origin;
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, { headers });
+    const got = [];
+    let sent = false;
+    let settled = false;
+    const finishC = () => { if (settled) return; settled = true; try { ws.close(); } catch {} resolve2(got); };
+    const hardTimer = setTimeout(finishC, waitMs + 3000);
+    ws.on("message", (raw) => {
+      let msg;
+      try { msg = JSON.parse(raw.toString()); } catch { return; }
+      if (!sent && msg.type === "registry") {
+        sent = true;
+        if (sendMsg) ws.send(JSON.stringify(sendMsg));
+        setTimeout(() => { clearTimeout(hardTimer); finishC(); }, waitMs);
+        return;
+      }
+      if (sent) got.push(msg);
+    });
+    ws.on("error", () => { clearTimeout(hardTimer); finishC(); });
+    ws.on("unexpected-response", () => { clearTimeout(hardTimer); finishC(); });
   });
 }
 
@@ -262,8 +295,68 @@ async function main() {
     }
   }
 
+  // ===== D. A6 readonly（閲覧専用）強制 =====
+  console.log("\n--- D. A6 readonly（閲覧専用）サーバ強制 ---");
+  // 認証 OFF（loopback）だが EBI_READONLY=1。書込み系はサーバ側で拒否・表示系は許可を確認。
+  const PORT_RO = 8816;
+  const BASE_RO = `http://127.0.0.1:${PORT_RO}`;
+  const srvRo = startServer({ port: PORT_RO, readonly: true, tag: "ro" });
+  servers.push(srvRo);
+  await sleep(3000);
+
+  // D-1. WS input → 拒否 notice が返る（PTY へは書かれない）。
+  {
+    const msgs = await wsCollect(PORT_RO, { sendMsg: { type: "input", id: "ebi-x", data: "echo pwned\r" } });
+    const notice = msgs.find((m) => m.type === "notice" && /閲覧専用/.test(m.text ?? ""));
+    notice ? ok("readonly: WS input が拒否され notice が返る") : fail("readonly: WS input が拒否されない（notice 無し）: " + JSON.stringify(msgs));
+  }
+
+  // D-2. WS spawn → 拒否。/control/agents の件数が増えないことで実強制を確認。
+  {
+    const before = JSON.parse((await getRaw(BASE_RO, "/control/agents")).body).agents.length;
+    const msgs = await wsCollect(PORT_RO, { sendMsg: { type: "spawn", cwd: tmpDir }, waitMs: 1500 });
+    const notice = msgs.find((m) => m.type === "notice" && /閲覧専用/.test(m.text ?? ""));
+    const after = JSON.parse((await getRaw(BASE_RO, "/control/agents")).body).agents.length;
+    notice && after === before
+      ? ok(`readonly: WS spawn が拒否され agent が増えない（${before}→${after}）`)
+      : fail(`readonly: WS spawn 拒否が不十分（notice=${!!notice} ${before}→${after}）`);
+  }
+
+  // D-3. WS list（表示系）→ 許可され registry が返る。
+  {
+    const msgs = await wsCollect(PORT_RO, { sendMsg: { type: "list" }, waitMs: 800 });
+    const reg = msgs.find((m) => m.type === "registry");
+    reg ? ok("readonly: WS list（表示系）は許可され registry が返る") : fail("readonly: WS list が通らない");
+  }
+
+  // D-4. 制御API: 状態変更系は 403 / 表示系は 200。
+  {
+    const spawnPost = await fetch(`${BASE_RO}/control/spawn`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+    spawnPost.status === 403 ? ok("readonly: POST /control/spawn が 403") : fail("readonly: POST /control/spawn が 403 でない: " + spawnPost.status);
+  }
+  {
+    const injectPost = await fetch(`${BASE_RO}/control/inject`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ to: "master", message: "x" }) });
+    injectPost.status === 403 ? ok("readonly: POST /control/inject が 403") : fail("readonly: POST /control/inject が 403 でない: " + injectPost.status);
+  }
+  {
+    const r = await getRaw(BASE_RO, "/control/agents");
+    r.status === 200 ? ok("readonly: GET /control/agents（表示系）は 200") : fail("readonly: GET /control/agents が 200 でない: " + r.status);
+  }
+
+  // D-5. readonly OFF（認証 OFF の従来サーバ）では WS input が notice 拒否されない（従来挙動）。
+  {
+    const msgs = await wsCollect(PORT_OFF, { sendMsg: { type: "input", id: "ebi-none", data: "x\r" }, waitMs: 800 });
+    const notice = msgs.find((m) => m.type === "notice" && /閲覧専用/.test(m.text ?? ""));
+    !notice ? ok("readonly OFF: WS input が readonly notice で拒否されない（従来挙動）") : fail("readonly OFF なのに readonly notice が出た");
+  }
+  // D-6. readonly OFF: POST /control/spawn は 200（従来どおり spawn できる）。
+  {
+    const r = await fetch(`${BASE_OFF}/control/spawn`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ cwd: tmpDir }) });
+    r.status === 200 ? ok("readonly OFF: POST /control/spawn は 200（従来どおり）") : fail("readonly OFF: POST /control/spawn が 200 でない: " + r.status);
+  }
+
   await finish();
 }
 
-const overall = setTimeout(() => { fail("全体タイムアウト"); finish(); }, 60000);
+const overall = setTimeout(() => { fail("全体タイムアウト"); finish(); }, 90000);
 main().catch(async (e) => { clearTimeout(overall); fail("例外: " + (e?.stack ?? e)); await finish(); });

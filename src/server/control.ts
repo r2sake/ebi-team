@@ -118,7 +118,27 @@ export interface ControlDeps {
    * 認証 OFF（enabled=false）のときはガードしない（従来どおり loopback 前提）。
    */
   auth: Auth;
+  /**
+   * 閲覧専用（readonly）モード（EBI_READONLY 有効）。A6。
+   * true のとき状態変更系エンドポイント（spawn/kill/setMode/inject/reverse-inject/send）を
+   * サーバ側で 403 拒否する。loopback 由来でも一貫して拒否（「凍結」した閲覧配信）。
+   * 表示系（agents/scrollback/subscribe/usage/open-viewer）は許可する。
+   */
+  readonly: boolean;
 }
+
+/**
+ * 閲覧専用モードで拒否する制御API パス（状態変更系）。
+ * open-viewer は「viewer（読み取り表示）」の一部なので許可。usage は telemetry なので許可。
+ */
+const READONLY_BLOCKED_CONTROL = new Set<string>([
+  "/control/spawn",
+  "/control/kill",
+  "/control/setMode",
+  "/control/inject",
+  "/control/reverse-inject",
+  "/control/send",
+]);
 
 /** JSON レスポンスを返すヘルパー。 */
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
@@ -180,7 +200,7 @@ function agentSummary(registry: Registry) {
  * false の場合、呼び出し側（index.ts）は従来どおり静的配信などにフォールバックする。
  */
 export function createControlApi(deps: ControlDeps) {
-  const { registry, spawnAgent, inject, sendMessage, broadcastRegistry, summarize, ingestUsage, subscribe, openViewer, auth } = deps;
+  const { registry, spawnAgent, inject, sendMessage, broadcastRegistry, summarize, ingestUsage, subscribe, openViewer, auth, readonly } = deps;
 
   return async function handleControl(
     req: IncomingMessage,
@@ -206,6 +226,14 @@ export function createControlApi(deps: ControlDeps) {
         sendJson(res, 403, { error: "認証が必要です（非 loopback からの制御APIアクセス）" });
         return true;
       }
+    }
+
+    // ---- A6: readonly（閲覧専用）強制 ----
+    // 状態変更系（spawn/kill/setMode/inject/reverse-inject/send）を拒否する。
+    // loopback 由来でも一貫して拒否（master 仲介でも書込みは通さない）。表示系は下で通常処理。
+    if (readonly && READONLY_BLOCKED_CONTROL.has(pathname)) {
+      sendJson(res, 403, { error: "閲覧専用モード（EBI_READONLY）のため、この操作は拒否されました" });
+      return true;
     }
 
     try {
