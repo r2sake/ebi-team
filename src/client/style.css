@@ -559,3 +559,130 @@ button:hover { filter: brightness(1.07); }
   text-align: center;
   line-height: 1.6;
 }
+
+/* ===== 送信ボックス優先 UI（composer）===== */
+/* 画面下部に固定の帯。折りたたみ時はヘッダ（トグル）だけ、展開時は textarea＋送信。 */
+.composer {
+  flex: 0 0 auto;
+  background: var(--panel);
+  border-top: 1px solid var(--border);
+}
+.composer-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 12px;
+}
+.composer-toggle {
+  background: var(--panel-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  padding: 3px 10px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.composer-toggle:hover { filter: brightness(1.15); }
+.composer-target {
+  font-size: 12px;
+  color: var(--accent);
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.composer.no-target .composer-target { color: var(--muted); font-weight: 400; }
+
+.composer-body {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+  padding: 0 12px 10px;
+}
+.composer.collapsed .composer-body { display: none; }
+
+.composer-input {
+  flex: 1 1 auto;
+  min-height: 44px;
+  max-height: 40vh;
+  resize: vertical;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-size: 14px;
+  line-height: 1.5;
+  font-family: inherit;
+}
+.composer-input:disabled { opacity: 0.5; cursor: not-allowed; }
+.composer-send {
+  flex: 0 0 auto;
+  align-self: stretch;
+  padding: 6px 18px;
+  font-size: 14px;
+}
+.composer-send:disabled { opacity: 0.5; cursor: not-allowed; filter: none; }
+
+/* ===== サイドバー（registry）ドロワー用（既定は非表示・モバイルでのみ有効化）===== */
+.sidebar-toggle { display: none; }
+.sidebar-backdrop { display: none; }
+
+/* ===== レスポンシブ土台（スマホ幅）===== */
+/* 目安 768px 以下: 固定 grid を単一カラムに畳み、サイドバーをドロワー化。
+   デスクトップ表示（769px 以上）はこの層に入らないため現状維持。 */
+@media (max-width: 768px) {
+  /* 固定 1fr 320px を解消して stage を全幅に。sidebar は fixed オーバーレイで通常フローから外す。 */
+  .layout { grid-template-columns: 1fr; }
+
+  /* topbar はコントロールが多いので折り返し可に（溢れて崩れるのを防ぐ）。 */
+  .topbar { flex-wrap: wrap; gap: 6px; }
+  .controls { flex-wrap: wrap; gap: 6px; }
+  .topbar h1 { font-size: 16px; }
+  /* spawn フォームの入力欄は狭幅で伸縮させる。 */
+  #spawn-cwd { flex: 1 1 120px; min-width: 0; }
+
+  /* タップしやすいボタンサイズ。 */
+  button { padding: 8px 14px; font-size: 14px; }
+
+  /* registry ドロワー開閉トグルを表示。 */
+  .sidebar-toggle { display: inline-flex; align-items: center; }
+
+  /* サイドバーを右からのオーバーレイに。既定は画面外、.open で表示。 */
+  .sidebar {
+    position: fixed;
+    top: 0;
+    right: 0;
+    height: 100%;
+    width: min(86vw, 340px);
+    border-left: 1px solid var(--border);
+    transform: translateX(100%);
+    transition: transform 0.2s ease;
+    z-index: 60;
+    box-shadow: -8px 0 24px rgba(0, 0, 0, 0.5);
+  }
+  .sidebar.open { transform: translateX(0); }
+
+  /* ドロワー背景（タップで閉じる）。 */
+  .sidebar-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.5);
+    z-index: 55;
+  }
+  .sidebar-backdrop[hidden] { display: none; }
+
+  /* registry テーブルは狭幅で cwd/pid を畳んで横スクロール地獄を避ける。 */
+  .registry td, .registry th { max-width: 90px; }
+
+  /* viewer / dashboard は全幅で読みやすく。 */
+  .viewer-body { padding: 12px 14px; }
+  .dashboard { padding: 12px 14px; }
+
+  /* 要約パネルは狭幅で全幅寄りに。 */
+  .summary-panel { width: min(92vw, 420px); right: 8px; top: 8px; }
+
+  /* composer はモバイルで主役。入力とボタンを大きめに。 */
+  .composer-input { font-size: 16px; min-height: 52px; } /* 16px=iOS の自動ズーム抑止 */
+  .composer-send { padding: 8px 20px; font-size: 15px; }
+}

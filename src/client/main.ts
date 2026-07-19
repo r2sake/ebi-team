@@ -1,6 +1,7 @@
 import { Pane } from "./pane.ts";
 import { Dashboard } from "./dashboard.ts";
 import { Viewer } from "./viewer.ts";
+import { Composer } from "./composer.ts";
 import {
   type ClientMessage,
   type ServerMessage,
@@ -44,6 +45,16 @@ const dashboard = new Dashboard(document.getElementById("dashboard") as HTMLElem
 const viewer = new Viewer(document.getElementById("viewer") as HTMLElement, (id) =>
   sendMsg({ type: "closeViewer", id }),
 );
+
+// 送信ボックス優先 UI（composer）。確定テキストを active エビの PTY へまとめて送る。
+// xterm 直入力（pane.ts）と併存し、スマホのソフトキーボードでも操作できるようにする。
+// 末尾に "\r"（Enter）を付けて送信＝コマンド/メッセージの確定までを担保する。
+const composer = new Composer((text) => {
+  if (activeId && panes.has(activeId)) {
+    sendMsg({ type: "input", id: activeId, data: text + "\r" });
+  }
+});
+(document.getElementById("composer-mount") as HTMLElement).appendChild(composer.el);
 
 // 表示順: dashboard → master → supervisor → dynamic。同種は元の順を維持（Array.sort は V8 で安定）。
 // 種別ソートにすることで、固定エビが自動再起動で末尾に来ても順序が崩れない。
@@ -295,6 +306,8 @@ function applyVisibility(): void {
   viewer.setVisible(showViewer, activeVw);
   const showPane = !showDashboard && !showViewer;
   for (const [pid, pane] of panes) pane.setVisible(showPane && pid === activeId);
+  // composer の送信先を同期。agent ペイン選択中のみ送信可・dashboard/viewer では無効化。
+  composer.setTarget(showPane && activeId && panes.has(activeId) ? activeId : null);
 }
 
 // ===== 空状態（未選択 / 全 agent 終了）=====
@@ -527,5 +540,21 @@ spawnBtn.addEventListener("click", () => {
 window.addEventListener("resize", () => {
   if (activeId) panes.get(activeId)?.refit();
 });
+
+// ===== サイドバー（registry）ドロワー（モバイル幅のみ） =====
+// デスクトップでは常時表示（CSS で .sidebar-toggle / .sidebar-backdrop を隠す）。
+// モバイルでは既定で画面外、トグルで右からオーバーレイ表示する。
+const sidebar = document.getElementById("sidebar") as HTMLElement;
+const sidebarToggle = document.getElementById("sidebar-toggle") as HTMLButtonElement;
+const sidebarBackdrop = document.getElementById("sidebar-backdrop") as HTMLElement;
+
+function setSidebarOpen(open: boolean): void {
+  sidebar.classList.toggle("open", open);
+  sidebarBackdrop.hidden = !open;
+}
+sidebarToggle.addEventListener("click", () => setSidebarOpen(!sidebar.classList.contains("open")));
+sidebarBackdrop.addEventListener("click", () => setSidebarOpen(false));
+// registry から選択したらドロワーを閉じる（モバイルで選択→本文へ即戻れる）。
+registryBody.addEventListener("click", () => setSidebarOpen(false));
 
 connect();
