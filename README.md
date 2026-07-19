@@ -144,6 +144,22 @@ cp ebi-team.config.example.json ebi-team.config.json
 
 ---
 
+## リモートアクセス（スマホ・外出先から使う）
+
+既定では `127.0.0.1`（loopback）に bind し、手元の PC からのみ到達できます。スマホや外出先から操作したい場合は、アプリ層認証（環境変数 `EBI_ACCESS_TOKEN`）を有効にしたうえで、経路（トンネル / VPN / リバースプロキシ）を張ります。
+
+> **注意**: この UI は各エージェントの PTY にブラウザから直結しています。**そのポートに到達できる ＝ あなたの PC 上で任意コマンドを実行できる（実質シェル権限）** ということです。リモート公開は「アプリを公開する」のではなく「自分のシェルを公開する」感覚で、必ず認証を伴わせてください。
+
+要点だけ:
+
+- `EBI_ACCESS_TOKEN` を設定するとアプリ層認証が有効化されます（token→cookie 昇格・WebSocket 認証・Origin 照合・制御API ガード）。未設定なら従来どおり loopback 前提で動きます。
+- 認証なしで `EBI_HOST=0.0.0.0` 公開しようとすると、**起動ガードが拒否**します。
+- 経路は特定プロバイダに縛りません。Tailscale / Cloudflare Tunnel + Access / 汎用リバースプロキシ（nginx・Caddy）などを、要件（TLS 推奨・WebSocket 透過・localhost へフォワード）を満たす範囲で選べます。
+
+設定リファレンス（env 一覧）・セキュリティモデル・経路の張り方の具体例・スマホからの初回アクセス手順・公開前チェックリストは **[docs/remote-access.md](./docs/remote-access.md)** を参照してください。
+
+---
+
 ## How it works / Architecture
 
 構成要素は大きく 2 プロセスです。
