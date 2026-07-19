@@ -561,8 +561,12 @@ button:hover { filter: brightness(1.07); }
 }
 
 /* ===== 送信ボックス優先 UI（composer）===== */
-/* 画面下部に固定の帯。折りたたみ時はヘッダ（トグル）だけ、展開時は textarea＋送信。 */
+/* 画面下部に固定の帯。展開時は textarea＋送信、折りたたみ時はヘッダ（トグル）だけ。
+   デスクトップ（769px 以上）は xterm 直入力で足りるため composer を丸ごと非表示にし、
+   モバイル幅（<=768px）でのみ表示する（下の @media で display を戻す）。
+   幅をまたぐリサイズ時は CSS が自動で表示/非表示を切り替える。 */
 .composer {
+  display: none;
   flex: 0 0 auto;
   background: var(--panel);
   border-top: 1px solid var(--border);
@@ -682,7 +686,9 @@ button:hover { filter: brightness(1.07); }
   /* 要約パネルは狭幅で全幅寄りに。 */
   .summary-panel { width: min(92vw, 420px); right: 8px; top: 8px; }
 
-  /* composer はモバイルで主役。入力とボタンを大きめに。 */
+  /* composer はモバイルで主役。デスクトップでは非表示なのでここで表示を有効化。 */
+  .composer { display: block; }
+  /* 入力とボタンを大きめに。 */
   .composer-input { font-size: 16px; min-height: 52px; } /* 16px=iOS の自動ズーム抑止 */
   .composer-send { padding: 8px 20px; font-size: 15px; }
 }

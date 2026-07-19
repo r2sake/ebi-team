@@ -89,10 +89,10 @@ export class Composer {
     this.el.append(head, this.body);
 
     this.setTarget(null);
-    // 既定の開閉状態: モバイル幅は展開、デスクトップは折りたたみ（下部の帯を最小化）。
-    const isMobile =
-      typeof window.matchMedia === "function" && window.matchMedia("(max-width: 768px)").matches;
-    this.setCollapsed(!isMobile);
+    // 既定は展開。composer はデスクトップ幅では CSS で丸ごと非表示になり、
+    // モバイル幅でのみ表示される。表示されるとき（モバイル）は常に展開状態にしておく
+    // ことで、デスクトップ→モバイルへのリサイズでも展開済みで現れる（トグルは残す）。
+    this.setCollapsed(false);
   }
 
   /** 送信先エビを設定する。null（viewer/dashboard 選択中など）なら送信を無効化。 */
