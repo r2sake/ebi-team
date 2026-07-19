@@ -295,6 +295,22 @@ const httpServer = createServer(async (req, res) => {
   if (setCookie) res.setHeader("Set-Cookie", setCookie);
   // 制御API（/control/*）を最優先で処理する。該当すれば静的配信へは進まない。
   if (await controlApi(req, res, urlPath, url.searchParams)) return;
+  // ===== B6 認証フロント用: 認証状態の軽量エンドポイント =====
+  // 上の maybePromote が ?token 一致時に既に Set-Cookie 済み。ここでは現在の認証状態を JSON で返す。
+  // クライアント（authGate）はこれで「認証が必要か／確立済みか」を判定し、未認証なら
+  // パスコード入力画面を出す。パスコード送信は `GET /auth/status?token=` で行い、maybePromote が
+  // cookie 昇格し、この応答の authenticated=true でクライアントが成功を検知する（追加 API 不要）。
+  // 認証 OFF（トークン未設定）なら enabled:false（クライアントは素通り）。
+  if (urlPath === "/auth/status") {
+    res.writeHead(200, {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store",
+    });
+    res.end(
+      JSON.stringify({ enabled: auth.enabled, authenticated: auth.isRequestAuthenticated(req) }),
+    );
+    return;
+  }
   let filePath = join(CLIENT_DIST, normalize(urlPath === "/" ? "/index.html" : urlPath));
   // ディレクトリトラバーサル防止。
   if (!filePath.startsWith(CLIENT_DIST)) {

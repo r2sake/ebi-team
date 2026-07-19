@@ -2,6 +2,7 @@ import { Pane } from "./pane.ts";
 import { Dashboard } from "./dashboard.ts";
 import { Viewer } from "./viewer.ts";
 import { Composer } from "./composer.ts";
+import { AuthGate, fetchAuthState } from "./authGate.ts";
 import {
   type ClientMessage,
   type ServerMessage,
@@ -102,11 +103,13 @@ function selectionExists(id: string | null): boolean {
   return id === DASHBOARD_ID || panes.has(id) || viewers.some((v) => v.id === id);
 }
 
-// ===== 認証: 初回 ?token の cookie 昇格 + URL からの除去（B 案・クライアント最小対応）=====
-// サーバは任意の HTTP 応答で ?token を検証し Set-Cookie(HttpOnly) を返す。初回ロードの HTML 応答で
-// 既に cookie 昇格は済んでいるので、ここでは URL から token を消してブックマーク/履歴/リファラに
-// 残さないようにするだけでよい（HttpOnly cookie は JS から読めない＝以後の WS も cookie で認証される）。
-// 認証エラーの本格 UI（パスコード画面）は W2（B6）スコープ。ここでは URL 除去に留める。
+// ===== 認証（B 案・B6）=====
+// サーバは初回 HTTP 応答で ?token を検証し Set-Cookie(HttpOnly) を返す（cookie 昇格）。
+// authGate は起動時に /auth/status を問い合わせ、認証必要かつ未確立ならパスコード入力画面を出す
+// （認証 OFF or 認証済みなら素通り）。認証確立後、ブックマーク/履歴/リファラに残さないよう
+// URL から token を除去する（HttpOnly cookie は JS から読めない＝以後の WS も cookie で認証される）。
+const authGate = new AuthGate();
+
 function promoteTokenFromUrl(): void {
   try {
     const url = new URL(location.href);
@@ -119,7 +122,6 @@ function promoteTokenFromUrl(): void {
     /* ignore */
   }
 }
-promoteTokenFromUrl();
 
 // ===== WebSocket 接続（自動再接続つき）=====
 let ws: WebSocket | null = null;
@@ -128,6 +130,47 @@ let reconnectTimer: number | null = null;
 function wsUrl(): string {
   const proto = location.protocol === "https:" ? "wss" : "ws";
   return `${proto}://${location.host}/ws`;
+}
+
+/** 1.5 秒後に再接続を予約する（多重予約はしない）。 */
+function scheduleReconnect(): void {
+  if (reconnectTimer === null) {
+    reconnectTimer = window.setTimeout(() => {
+      reconnectTimer = null;
+      connect();
+    }, 1500);
+  }
+}
+
+/** 予約済み再接続をキャンセルして即座に再接続する（再認証成功後に使う）。 */
+function reconnectNow(): void {
+  if (reconnectTimer !== null) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+  connect();
+}
+
+/**
+ * WS 切断時の分類（B6・要件3）。「認証切れ」か「サーバ停止」かを可能な範囲で区別する。
+ * - /auth/status が enabled かつ未認証 → セッション失効（サーバ再起動等）。ゲートを再表示し、
+ *   再認証できたら即再接続する。
+ * - /auth/status 自体が不通（null）→ サーバ停止。その旨を表示して自動再接続。
+ * - それ以外（認証 OK / 認証 OFF）→ 一時的な切断とみなし自動再接続。
+ */
+async function handleDisconnect(): Promise<void> {
+  const state = await fetchAuthState();
+  if (state && state.enabled && !state.authenticated) {
+    connStatus.textContent = "認証切れ（再ログイン）";
+    connStatus.className = "conn ng";
+    await authGate.ensureAuthenticated("セッションが切れました。トークンを再入力してください。");
+    reconnectNow();
+    return;
+  }
+  connStatus.textContent =
+    state === null ? "切断（サーバ応答なし・再接続中…）" : "切断（再接続中…）";
+  connStatus.className = "conn ng";
+  scheduleReconnect();
 }
 
 function connect(): void {
@@ -144,14 +187,8 @@ function connect(): void {
   });
 
   ws.addEventListener("close", () => {
-    connStatus.textContent = "切断（再接続中…）";
-    connStatus.className = "conn ng";
-    if (reconnectTimer === null) {
-      reconnectTimer = window.setTimeout(() => {
-        reconnectTimer = null;
-        connect();
-      }, 1500);
-    }
+    // 認証切れ / サーバ停止 の分類は handleDisconnect に委ねる（非同期）。
+    void handleDisconnect();
   });
 
   ws.addEventListener("error", () => ws?.close());
@@ -597,4 +634,10 @@ sidebarBackdrop.addEventListener("click", () => setSidebarOpen(false));
 // registry から選択したらドロワーを閉じる（モバイルで選択→本文へ即戻れる）。
 registryBody.addEventListener("click", () => setSidebarOpen(false));
 
-connect();
+// 起動: 認証確立（or 認証 OFF）を待ってから WS 接続する。
+// 未認証なら authGate がパスコード画面を出し、成功するまで connect() は始めない。
+void (async () => {
+  await authGate.ensureAuthenticated();
+  promoteTokenFromUrl();
+  connect();
+})();

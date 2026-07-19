@@ -263,6 +263,69 @@ async function main() {
     }
   }
 
+  // ===== D. /auth/status（B6 認証フロント用エンドポイント）=====
+  console.log("\n--- D. /auth/status（認証フロント）---");
+  // getRaw の body を JSON として読む小ヘルパ。
+  const getJson = async (base, path, headers = {}) => {
+    const r = await getRaw(base, path, headers);
+    let json = null;
+    try { json = JSON.parse(r.body); } catch { /* ignore */ }
+    return { ...r, json };
+  };
+
+  // D-1. 認証 OFF サーバ: enabled=false（クライアントは素通り）。
+  {
+    const r = await getJson(BASE_OFF, "/auth/status");
+    r.status === 200 && r.json && r.json.enabled === false
+      ? ok("D: 認証 OFF → /auth/status enabled=false（クライアント素通り）")
+      : fail("D: 認証 OFF の /auth/status が不正: " + r.body);
+  }
+
+  // D-2. 認証 ON・未認証（cookie/token 無し）: enabled=true, authenticated=false → ゲート表示相当。
+  {
+    const r = await getJson(BASE_ON, "/auth/status");
+    r.status === 200 && r.json && r.json.enabled === true && r.json.authenticated === false
+      ? ok("D: 認証 ON・未認証 → enabled=true, authenticated=false（パスコード画面を出す）")
+      : fail("D: 未認証の /auth/status が不正: " + r.body);
+  }
+
+  // D-3. 認証 ON・正 token 送信: authenticated=true かつ Set-Cookie(ebi_session; HttpOnly) 発行。
+  //      （＝パスコード送信 → cookie 昇格の導線）
+  let statusCookie = null;
+  {
+    const r = await getJson(BASE_ON, "/auth/status?token=" + encodeURIComponent(TOKEN));
+    const sc = r.setCookie ?? "";
+    const promoted = /ebi_session=/.test(sc) && /HttpOnly/i.test(sc);
+    if (r.json && r.json.authenticated === true && promoted) {
+      ok("D: 認証 ON・正 token 送信 → authenticated=true かつ cookie 昇格");
+      const m = sc.match(/ebi_session=([^;]+)/);
+      statusCookie = m ? `ebi_session=${m[1]}` : null;
+    } else {
+      fail("D: 正 token 送信で昇格しない: authenticated=" + (r.json?.authenticated) + " set-cookie=" + sc);
+    }
+  }
+
+  // D-4. 認証 ON・誤 token 送信: authenticated=false かつ cookie 発行なし（拒否表示相当）。
+  {
+    const r = await getJson(BASE_ON, "/auth/status?token=WRONG");
+    const noCookie = !r.setCookie || !/ebi_session=/.test(r.setCookie);
+    r.json && r.json.authenticated === false && noCookie
+      ? ok("D: 認証 ON・誤 token 送信 → authenticated=false・cookie 発行なし（拒否表示）")
+      : fail("D: 誤 token 送信が拒否されない: " + r.body + " set-cookie=" + r.setCookie);
+  }
+
+  // D-5. 認証 ON・発行済み cookie で問い合わせ: authenticated=true（以後は cookie で認証される）。
+  {
+    if (!statusCookie) {
+      skip("D: 発行済み cookie が取れなかったため cookie 認証確認をスキップ");
+    } else {
+      const r = await getJson(BASE_ON, "/auth/status", { Cookie: statusCookie });
+      r.json && r.json.authenticated === true
+        ? ok("D: 認証 ON・発行済み cookie → authenticated=true")
+        : fail("D: 発行済み cookie で認証済みにならない: " + r.body);
+    }
+  }
+
   // ===== C. A5 起動ガード =====
   console.log("\n--- C. A5 起動ガード（非 loopback + token 未設定 → 起動拒否）---");
   // C-1. 0.0.0.0 + token 未設定 → 非ゼロ終了
