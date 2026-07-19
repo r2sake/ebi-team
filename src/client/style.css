@@ -631,6 +631,59 @@ button:hover { filter: brightness(1.07); }
 .sidebar-toggle { display: none; }
 .sidebar-backdrop { display: none; }
 
+/* ===== 認証ゲート（B6・パスコード入力オーバーレイ）===== */
+/* DOM は authGate.ts が生成。認証必要かつ未確立のときだけ表示する。 */
+.auth-gate {
+  position: fixed;
+  inset: 0;
+  z-index: 100; /* 全 UI（ドロワー z-index 60）より前面。 */
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(10, 12, 16, 0.92);
+  backdrop-filter: blur(2px);
+}
+.auth-gate[hidden] { display: none; }
+
+.auth-card {
+  width: min(92vw, 380px);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 24px 22px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+}
+.auth-title { font-size: 22px; font-weight: 700; margin-bottom: 6px; }
+.auth-reason { color: var(--muted); font-size: 14px; margin: 0 0 16px; line-height: 1.5; }
+
+.auth-form { display: flex; flex-direction: column; gap: 12px; }
+.auth-input {
+  width: 100%;
+  padding: 14px 14px;
+  font-size: 16px; /* 16px=iOS の自動ズーム抑止 */
+  color: var(--text);
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  outline: none;
+}
+.auth-input:focus { border-color: var(--accent); }
+.auth-submit {
+  width: 100%;
+  padding: 13px 14px;
+  font-size: 16px;
+  font-weight: 600;
+  color: #1a1200;
+  background: var(--accent);
+  border: none;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.auth-submit:disabled { opacity: 0.6; cursor: not-allowed; }
+.auth-error { color: #ff6b6b; font-size: 13px; margin: 12px 0 0; }
+.auth-error[hidden] { display: none; }
+
 /* ===== レスポンシブ土台（スマホ幅）===== */
 /* 目安 768px 以下: 固定 grid を単一カラムに畳み、サイドバーをドロワー化。
    デスクトップ表示（769px 以上）はこの層に入らないため現状維持。 */
