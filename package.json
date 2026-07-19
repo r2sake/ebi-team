@@ -22,6 +22,7 @@
     "e2e:usage": "node scripts/e2e-usage.mjs",
     "e2e:viewer": "node --import tsx scripts/e2e-viewer.mjs",
     "e2e:auth": "node scripts/e2e-auth.mjs",
+    "e2e:composer": "node --import tsx scripts/e2e-composer.mjs",
     "postinstall": "node scripts/fix-pty-helper.mjs"
   },
   "dependencies": {
