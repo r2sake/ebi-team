@@ -9,7 +9,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { BUILTIN_ROLES, EBI_ROLES, registerCustomRoles, resolveRole } from "../src/server/roles.ts";
+import {
+  BUILTIN_ROLES,
+  EBI_ROLES,
+  registerCustomRoles,
+  resolveRole,
+  resolveRoleExtraArgs,
+} from "../src/server/roles.ts";
 import {
   EMPTY_BACKEND_SETTINGS,
   normalizeBackendSettings,
@@ -143,4 +149,49 @@ test("カスタム役割: ackWatchMs は 0 以上の整数だけ受け付ける�
   assert.throws(() => registerCustomRoles({ bad: { ackWatchMs: -1 } }), /0 以上の整数/);
   assert.throws(() => registerCustomRoles({ bad: { ackWatchMs: 1.5 } }), /0 以上の整数/);
   assert.throws(() => registerCustomRoles({ bad: { ackWatchMs: "45000" } }), /0 以上の整数/);
+});
+
+// ===== 5. 役割ごとの追加起動引数（EbiRole.args・M-4）=====
+//
+// 背景: 非 claude backend の追加引数はサーバ全体の env `EBI_CODEX_ARGS` しか無く、
+// engineer-codex 用に `-c` を 1 個足すと imagegen エビにも同じ引数が付いていた。
+
+test("役割 args は文字列配列として正規化される（未指定なら undefined）", () => {
+  registerCustomRoles({
+    "engineer-codex": {
+      backend: "codex",
+      args: ["-c", 'project_doc_fallback_filenames=["CLAUDE.md"]'],
+    },
+    plain: {},
+  });
+  assert.deepEqual(resolveRole("engineer-codex")?.args, [
+    "-c",
+    'project_doc_fallback_filenames=["CLAUDE.md"]',
+  ]);
+  assert.equal(resolveRole("plain")?.args, undefined);
+  delete EBI_ROLES["engineer-codex"];
+  delete EBI_ROLES.plain;
+});
+
+test("役割 args の型不正は明確なエラーで弾く（起動してから壊れない）", () => {
+  assert.throws(() => registerCustomRoles({ bad: { args: "-c foo" } }), /args は文字列の配列/);
+  assert.throws(() => registerCustomRoles({ bad2: { args: ["-c", 1] } }), /args は文字列の配列/);
+  assert.equal(EBI_ROLES.bad, undefined);
+  assert.equal(EBI_ROLES.bad2, undefined);
+});
+
+test("役割 args は『役割の backend で起動したとき』だけ付く（imagegen への波及を断つ）", () => {
+  registerCustomRoles({
+    "engineer-codex": { backend: "codex", args: ["-c", "tools.web_search=true"] },
+  });
+  const role = resolveRole("engineer-codex")!;
+  // 役割の backend と一致 → 付く。
+  assert.deepEqual(resolveRoleExtraArgs(role, "codex", "codex"), ["-c", "tools.web_search=true"]);
+  // spawn 引数で別 backend を明示された → 付けない（codex の -c を claude に渡さない）。
+  assert.deepEqual(resolveRoleExtraArgs(role, "codex", "claude"), []);
+  // 役割そのものが無い場合も空。
+  assert.deepEqual(resolveRoleExtraArgs(undefined, "claude", "claude"), []);
+  // args を持たない役割は空（既存役割の挙動不変）。
+  assert.deepEqual(resolveRoleExtraArgs(BUILTIN_ROLES.engineer, "claude", "claude"), []);
+  delete EBI_ROLES["engineer-codex"];
 });

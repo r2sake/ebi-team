@@ -66,6 +66,19 @@ export interface EbiRole {
    */
   backend?: BackendId;
   /**
+   * この役割で spawn したときにだけ足す追加起動引数（M-4）。
+   *
+   * 効かせる理由: 非 claude backend の追加引数はこれまでサーバ全体の env
+   * `EBI_CODEX_ARGS` しか無く、engineer-codex 用に `-c` を 1 個足すと imagegen エビにも
+   * 同じ引数が付いた。役割単位で配れるようにして波及を止める。
+   *
+   * フラグの語彙は backend ごとに別物（claude の `--model` は codex では通らない）ため、
+   * defaultModel と同じく **その役割の backend で起動したときだけ**適用する
+   * （index.ts の spawnAgent。役割 backend 未指定の役割は claude 語彙とみなす）。
+   * 常に extraArgs の**末尾**に付く＝サーバ全体の EBI_<ID>_ARGS より後ろに並ぶ。
+   */
+  args?: readonly string[];
+  /**
    * この役割で spawn したときの ACK 監視窓（ms）の上書き。未指定なら backend 既定
    * （codex は 90 秒）。0 を指定すると監視そのものを行わない。
    *
@@ -156,6 +169,22 @@ export function availableRoleIds(): EbiRoleId[] {
 }
 
 /**
+ * 役割ごとの追加起動引数（EbiRole.args・M-4）のうち、実際に付けてよいものを返す純関数。
+ *
+ * フラグの語彙は backend ごとに別物なので、**役割の既定 backend と実際に起動する backend が
+ * 一致するときだけ**適用する（defaultModel と同じ規則。roleBackendId は役割 backend 未指定時に
+ * サーバ既定 backend を入れて呼ぶ）。役割が無い・一致しない・args 未指定なら空配列。
+ */
+export function resolveRoleExtraArgs(
+  role: EbiRole | undefined,
+  roleBackendId: BackendId,
+  backendId: BackendId,
+): readonly string[] {
+  if (role === undefined || roleBackendId !== backendId) return [];
+  return role.args ?? [];
+}
+
+/**
  * 未知の役割を弾くときの共通エラー。**必ず利用可能な役割名を列挙する**
  * （master が「では何なら通るのか」を推測しなくて済むようにするため）。
  */
@@ -177,6 +206,15 @@ function asOptionalString(v: unknown, field: string, roleId: string): string | u
     throw new Error(`カスタム役割 "${roleId}" の ${field} は文字列である必要があります`);
   }
   return v;
+}
+
+/** raw なフィールド値を文字列配列として検証する。未指定は undefined、型不正は throw。 */
+function asOptionalStringArray(v: unknown, field: string, roleId: string): string[] | undefined {
+  if (v === undefined) return undefined;
+  if (!Array.isArray(v) || v.some((e) => typeof e !== "string")) {
+    throw new Error(`カスタム役割 "${roleId}" の ${field} は文字列の配列である必要があります`);
+  }
+  return [...(v as string[])];
 }
 
 /** raw なフィールド値を 0 以上の整数として検証する。未指定は undefined、型不正は throw。 */
@@ -237,6 +275,7 @@ function normalizeCustomRole(id: string, raw: unknown): EbiRole {
   // defaultModel の既定はバックエンドで変わる。claude 以外は CLI 既定モデルに任せる
   //（claude 語彙の "sonnet" を codex/gemini に渡すと毎ターン 400 になる）。
   const ackWatchMs = asOptionalNonNegativeInt(r.ackWatchMs, "ackWatchMs", id);
+  const args = asOptionalStringArray(r.args, "args", id);
 
   const defaultModel =
     asOptionalString(r.defaultModel, "defaultModel", id) ??
@@ -252,6 +291,7 @@ function normalizeCustomRole(id: string, raw: unknown): EbiRole {
     defaultModel,
     backend,
     appendSystemPrompt,
+    ...(args === undefined ? {} : { args }),
     ...(ackWatchMs === undefined ? {} : { ackWatchMs }),
   };
 }

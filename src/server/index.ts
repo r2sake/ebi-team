@@ -46,7 +46,13 @@ import {
   type BackendSettings,
   type FixedEbiSpec,
 } from "./config.ts";
-import { EBI_ROLES, resolveRole, registerCustomRoles, unknownRoleError } from "./roles.ts";
+import {
+  EBI_ROLES,
+  resolveRole,
+  resolveRoleExtraArgs,
+  registerCustomRoles,
+  unknownRoleError,
+} from "./roles.ts";
 import { isRunningFromSrc, mcpConfigPathFor, type McpConfigRole } from "./mcpConfigPath.ts";
 import { needsPreflight, runPreflight } from "./backendPreflight.ts";
 import {
@@ -1124,6 +1130,8 @@ async function spawnAgent(params: GeneralizedSpawnParams): Promise<string> {
   // 役割 backend 未指定の役割は claude 語彙とみなす（従来どおり）。
   const roleBackendId = role?.backend ?? DEFAULT_BACKEND_ID;
   const roleModel = role && roleBackendId === backendId ? nonEmpty(role.defaultModel) : null;
+  // 役割ごとの追加起動引数（M-4）。model と同じ理由で backend が一致するときだけ適用する。
+  const roleArgs = resolveRoleExtraArgs(role, roleBackendId, backendId);
   const model =
     params.model ??
     roleModel ??
@@ -1179,7 +1187,11 @@ async function spawnAgent(params: GeneralizedSpawnParams): Promise<string> {
     // フォルダ信頼ゲートを出させないために宣言するディレクトリ（codex のみ使用）。
     trustPaths,
     notifyMode: isNotifyMode(),
-    extraArgs: extraArgsForBackend(backendId),
+    // サーバ全体の追加引数（EBI_<ID>_ARGS）＋ 役割ごとの追加引数（EbiRole.args・M-4）。
+    // 役割 args は defaultModel と同じく「その役割の backend で起動したときだけ」効かせる
+    // （フラグ体系が backend ごとに別物なため）。後ろに並べるので、同じキーを指定すれば
+    // サーバ全体の設定を役割側で上書きできる。
+    extraArgs: [...extraArgsForBackend(backendId), ...roleArgs],
   });
 
   // 起動前チェック（認証ファイル / 必須 env / CLI バージョン）。
