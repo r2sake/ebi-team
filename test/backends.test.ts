@@ -361,3 +361,27 @@ test("CLAUDE_BACKEND は profiles.ts の CLAUDE_TRAITS をそのまま持つ（S
   assert.equal(CLAUDE_BACKEND.killProcessGroup, traits.killProcessGroup);
   assert.equal(CLAUDE_BACKEND.preflight, traits.preflight);
 });
+
+test("envDenyList: codex は秘密系だけ落とす（ChatGPT ログイン枠を壊さない）", () => {
+  const deny = BACKEND_TRAITS.codex.envDenyList;
+  // ebi-team 自身の共有トークンと、API キー課金/別エンドポイント経路のキー。
+  for (const key of ["EBI_AUTH_TOKEN", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"]) {
+    assert.ok(deny.includes(key), `${key} が envDenyList にありません`);
+  }
+  // 認証は ~/.codex/auth.json（ファイル）なので、env を落としてもログインは壊れない。
+  // HOME / PATH のような起動に要る env は落とさない。
+  for (const key of ["HOME", "PATH", "CODEX_HOME"]) {
+    assert.ok(!deny.includes(key), `${key} は落としてはいけません`);
+  }
+  const parent = {
+    HOME: "/Users/x",
+    PATH: "/usr/bin",
+    EBI_AUTH_TOKEN: "secret",
+    OPENAI_API_KEY: "sk-xxx",
+  } as NodeJS.ProcessEnv;
+  const applied = applyEnvDenyList(parent, deny);
+  assert.equal(applied.EBI_AUTH_TOKEN, undefined);
+  assert.equal(applied.OPENAI_API_KEY, undefined);
+  assert.equal(applied.HOME, "/Users/x");
+  assert.equal(applied.PATH, "/usr/bin");
+});

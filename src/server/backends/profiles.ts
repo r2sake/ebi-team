@@ -109,7 +109,27 @@ export function matchAckFailure(
  *   node-pty が作る新セッション（= 子が pgid のリーダ）へまとめてシグナルを送る。
  */
 export const CODEX_TRAITS: BackendTraits = {
-  envDenyList: [],
+  /**
+   * PTY は親 env をそのまま継承するため、**渡す必要が無い秘密**だけを落とす
+   * （docs/codex-dev-role-plan.md R-3。開発役として実装タスクを回す前提になったので、
+   *  「読めてしまう」面積を最小の変更で狭める）。
+   * - `EBI_AUTH_TOKEN`: ebi-team の共有アクセストークン。エビ側は制御MCP（HTTP・loopback）で
+   *   master と話すので、この値を知る必要が無い。
+   * - `OPENAI_API_KEY` / `OPENAI_API_BASE` / `OPENAI_BASE_URL`: codex は ChatGPT ログイン
+   *   （`~/.codex/auth.json`）の枠で動かす運用なので、API キー課金・別エンドポイント経路に
+   *   載せない（gemini の envDenyList と同じ考え方＝サブスク枠以外に載せない）。
+   * - `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN`: codex には無関係で、あっても害しかない。
+   * 落としてよいことの根拠: envDenyList は **親 env の継承分にだけ**効き、ebi-team 自身が
+   *   渡す env（launch.env の EBI_ID / backend 既定 env）には効かない（test/backends.test.ts）。
+   */
+  envDenyList: [
+    "EBI_AUTH_TOKEN",
+    "OPENAI_API_KEY",
+    "OPENAI_API_BASE",
+    "OPENAI_BASE_URL",
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+  ],
   reportsUsage: false,
   idleThresholdMs: null,
   killProcessGroup: true,
