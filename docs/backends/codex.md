@@ -1,7 +1,13 @@
 # Codex CLI バックエンド（PR-D）
 
 対象: `codex-cli 0.146.0`（検証済みバージョン。`src/server/backends/profiles.ts` の `CODEX_TRAITS.preflight.verifiedVersion` が SoT）
-関連: `docs/multibackend-plan-r2.md` §3 / `docs/poc/codex-poc-2026-09-04.md`（PoC 実測）
+関連: `docs/multibackend-plan-r2.md` §3 / `docs/poc/codex-poc-2026-09-04.md`（PoC 実測） /
+`docs/codex-dev-role-plan.md`（Codex を開発エビにする検討） / `docs/codex/APPLY.md`（適用手順）
+
+> **バージョンドリフト注意（2026-09-17 時点）**: 実機は `0.153.4` に上がっており、preflight は
+> 起動のたびに「検証済みは 0.146.0」の警告を出す。`verifiedVersion` を上げるのは
+> **0.153.4 で起動形を実機再確認してから**（確認項目の一覧は `docs/codex/APPLY.md` §6）。
+> 警告が出ているだけで spawn は止まらない（preflight の warnings であって errors ではない）。
 
 ---
 
@@ -167,8 +173,14 @@ claude / gemini は `ackFailureWatch` 未設定＝**挙動不変**（監視も�
 3. **組込み MCP `codex_apps` は既定で 1 本立つ**（本実装では `features.apps=false` で止めている）。
    kill はプロセスグループごと行う（`CODEX_TRAITS.killProcessGroup = true` → PR-C の
    `killProcessGroupSignal` が pgid に SIGTERM→SIGKILL）。後始末の確認は `pgrep -x codex`（0 件が正）。
-4. **`~/.codex/config.toml` は作らない**（すべて `-c` インライン）。ただし
-   `~/.codex/{history.jsonl,logs_2.sqlite,…}` はセッション状態として書かれる（回避不可）。
+4. **`~/.codex/config.toml` は ebi-team が書かない**（起動設定はすべて `-c` インライン）。
+   「存在しない」という意味ではない: codex 自身がフォルダ信頼や TUI の状態をここへ書くため、
+   実機には既に `projects` の trust 等が入った config.toml がある（2026-09-17 実測）。
+   ebi-team は**読みも書きもしない**＝起動形の SoT は常に `-c` 引数の側にある、と読むこと。
+   `~/.codex/{history.jsonl,logs_2.sqlite,sessions/…}` も同じくセッション状態として
+   codex が書く（回避不可）。
+   なお `~/.codex/AGENTS.md` は**運用者が手で置く**共通ポリシー置き場で、これも
+   ebi-team は書かない（雛形 docs/codex/AGENTS.md.template ＋ 手順 docs/codex/APPLY.md §2）。
 5. **notification 注入は効かない**。master → codex エビの配送は必ず PTY 注入経路になる
    （`hasControlBridge` は `-c mcp_servers.ebi-control.*` の有無で判定）。
 6. 固定エビ（master）の backend は **command から解決**する。`EBI_BACKEND=codex` にしても

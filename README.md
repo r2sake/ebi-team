@@ -150,11 +150,35 @@ cp ebi-team.config.example.json ebi-team.config.json
 | `defaultModel` | 起動モデル（`opus` / `sonnet` / `haiku` など） | `"sonnet"`（`backend` が claude 以外なら空＝各 CLI の既定モデル） |
 | `backend` | その役割の既定バックエンド（`claude` / `codex` / `gemini`）。後述の「マルチバックエンド」参照 | 未指定（サーバ既定へフォールバック） |
 | `appendSystemPrompt` | その役割の人格・振る舞いのルールを注入するシステムプロンプト | 空（注入なし） |
+| `args` | その役割で spawn したときだけ足す追加起動引数（文字列配列）。フラグの語彙は backend ごとに違うため、`defaultModel` と同じく**その役割の `backend` で起動したときだけ**適用されます。サーバ全体の env `EBI_<ID>_ARGS` の**後ろ**に並びます | 未指定（追加なし） |
 | `ackWatchMs` | codex の ACK 監視窓（ms）の上書き。`0` でその役割だけ監視しない | 未指定（backend 既定＝codex は 90000） |
 
 組込みの `engineer` は同名キーで上書きできますが、削除はできません（`roles` は既存レジストリへの追加/上書きのみです）。
 
 `ackWatchMs` は「1 ターンが長い役割」向けの逃げ道です。codex エビは役割プロンプト注入から一定時間、応答文を走査して「ツールが無いと述べて黙る静かな故障」を検知し、当たれば 1 回だけ作り直します。画像生成のように 1 ターンが 1 分を超える役割では、**正しい失敗報告**がこの窓の内側に落ちて誤検知されうるため、その役割だけ窓を短くします（同梱サンプルの `imagegen` は 45000）。
+
+`args` は「役割ごとの追加起動引数」です。非 claude backend の追加引数はこれまでサーバ全体の env（`EBI_CODEX_ARGS` 等）しか無く、ある役割のために `-c` を 1 個足すと**同じ backend の別役割（imagegen 等）にも同じ引数が付いて**いました。`args` に書けば波及しません。
+
+```jsonc
+"engineer-codex": {
+  "backend": "codex",
+  // この役割のエビだけが、対象リポジトリの CLAUDE.md を読む
+  "args": ["-c", "project_doc_fallback_filenames=[\"CLAUDE.md\"]"]
+}
+```
+
+### Codex を開発エビとして使う (engineer-codex / researcher-codex)
+
+`ebi-team.config.example.json` には、codex を**画像生成以外**（実装・調査）に使うための役割サンプルが 2 つ入っています。
+
+| 役割 | 権限 | 用途 |
+| --- | --- | --- |
+| `engineer-codex` | `acceptEdits`（codex では `-s workspace-write`） | 受け入れ条件が明確な定型実装（テスト追加・型付け・機械的な横展開） |
+| `researcher-codex` | `plan`（codex では `-s read-only`） | 調査・読解・docs 書き |
+
+どちらも報告様式を `ebi_report: v1` の YAML ブロックに固定しています。codex は `reply_to_master` を呼ばずに TUI へ報告を書いて終える型の故障が実測されているため、**最終報告の自動転送**（後述）がこのマーカーを拾って master へ本文ごと届けます。
+
+共通ポリシー（日本語・破壊的操作の禁止・秘密情報の扱い）は `~/.codex/AGENTS.md` に置きます。**ebi-team はこのファイルを書きません**。雛形は `docs/codex/AGENTS.md.template`、置き方と反映手順（どれに再起動が要るか）は `docs/codex/APPLY.md`、判断の根拠は `docs/codex-dev-role-plan.md` にあります。
 
 ### 画像生成役割 (imagegen)
 
@@ -198,6 +222,8 @@ spawn 時の明示指定は master の MCP ツール（`spawn_ebi` / `spawn_engi
 | `acceptEdits` | 同名 | `-s workspace-write -a never` | `--approval-mode auto_edit` |
 | `plan` / `default` | 同名 | `-s read-only -a on-request` | `--approval-mode default`（read 寄り運用はプロンプトで担保） |
 | `auto` / `dontAsk` | 同名 | `-s workspace-write -a never` | `--approval-mode yolo` |
+
+追加の起動引数は backend ごとに別の env で渡します（フラグ体系が違うため取り違えると即起動失敗になります）: claude は `EBI_ARGS`、それ以外は `EBI_<ID>_ARGS`（`EBI_CODEX_ARGS` / `EBI_GEMINI_ARGS`）。これらは**サーバ全体**に効くので、役割単位で配りたい引数は役割の `args`（前述）に書いてください。
 
 `model` の語彙もバックエンドごとに別物です（claude の `opus` / `sonnet` は codex / gemini では通りません）。役割の `defaultModel` は **その役割の `backend` で起動したときだけ**適用され、他バックエンドでは `backends.<id>.defaultModel` → env `EBI_<ID>_MODEL` → CLI 既定の順で解決されます。
 
@@ -369,6 +395,8 @@ claude プロセス（エージェント本体）
 **二重購読の拒否**: 各ブリッジは購読時に一意トークン（pid＋起動時乱数）を送り、サーバは id ごとに**先着 1 本だけ**を購読者として認めます。同じ `EBI_ID` を名乗る別プロセス（例: 業務用 MCP 設定を抱いたまま claim された無関係セッション）が購読しようとすると **409 で拒否**し、配送ログに記録します。所有者の long-poll が切れた時点、または無音が `EBI_SUBSCRIBER_TAKEOVER_MS` を超えた時点で所有権は解放されるので、正当な再起動が締め出されることはありません。
 
 **配送ログ**: フォールバック・二重購読・注入の滞留/破棄は `.ebi-team/delivery.log` に JSONL で追記されます（`EBI_DELIVERY_LOG_PATH` で変更、`off` で無効）。tty のスクロールバックが流れても事後追跡できます。
+
+**最終報告の自動転送 [C]**: エビが `reply_to_master` を呼び忘れてターンを終えても、その出力に所定のマーカーのブロック（`imagegen_result: v1` / `ebi_report: v1`）があれば、サーバが本文ごと master へ `[reply]` として転送します（`[自動転送]` の但し書き付き＝本人の発言と混ざりません）。codex エビが「報告を TUI に書いて黙る」型で止まるのを塞ぐ保険で、マーカーの定義は `src/server/finalReport.ts`、経緯は `docs/ops/codex-final-report-relay.md` にあります。`EBI_FINAL_REPORT_RELAY=off` で無効化できます。
 
 **制約と運用上の注意**: ACK は「ブリッジがセッションへ確かに転送した」ことの確認です。harness がその notification を honor するか（会話へ実際に差し込むか）は別レイヤで、環境（claude のバージョン・セッションが background job かどうか等）に依存します。**無人運用や background job として動く常駐セッション（master 含む）で notification の honor が不安定な場合は、受信を PTY 固定にするのが最も確実です**。固定エビ単位なら config の `notifySubscribe: false`、サーバ全体なら `EBI_INJECT_MODE=pty` で旧 PTY 方式へ全面ロールバックできます。
 
