@@ -210,3 +210,24 @@ test("役割別 ACK 監視窓: 0 はその役割だけ監視を止める（不�
   assert.equal(resolveAckWatchSpec(CODEX_ACK_FAILURE_WATCH, -1), CODEX_ACK_FAILURE_WATCH);
   assert.equal(resolveAckWatchSpec(CODEX_ACK_FAILURE_WATCH, Number.NaN), CODEX_ACK_FAILURE_WATCH);
 });
+
+// ===== ~/.codex/AGENTS.md の雛形（S-1）=====
+//
+// このテンプレートは運用者が `~/.codex/AGENTS.md` へコピーすると**全 codex セッション**の
+// プロンプトに載る（docs/codex-dev-role-plan.md §2.1 の実測）。本文が引用されて PTY に出ると
+// ACK 故障検知・起動エラー検知の走査バッファに入りうるので、役割プロンプトと同じ錠前を掛ける。
+
+test("docs/codex/AGENTS.md.template は ACK 誤検知語・fatal 検知語を含まない", () => {
+  const path = resolve(process.cwd(), "docs/codex/AGENTS.md.template");
+  assert.ok(existsSync(path), `雛形が見つかりません: ${path}`);
+  const body = readFileSync(path, "utf8");
+
+  const ack = matchAckFailure(body, CODEX_ACK_FAILURE_PATTERNS);
+  assert.equal(ack, null, `ACK 検知語に一致します（誤 respawn の元）: ${ack?.message}`);
+  const fatal = matchAckFailure(body, CODEX_BACKEND.fatalPatterns ?? []);
+  assert.equal(fatal, null, `fatal 検知語に一致します（偽の起動エラー通知の元）: ${fatal?.message}`);
+
+  // 報告様式（ebi_report）を必ず載せていること＝マーカーと雛形の食い違いを防ぐ。
+  assert.match(body, /ebi_report: v1/);
+  assert.match(body, /^task_id: /m);
+});
