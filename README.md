@@ -178,6 +178,8 @@ cp ebi-team.config.example.json ebi-team.config.json
 
 どちらも報告様式を `ebi_report: v1` の YAML ブロックに固定しています。codex は `reply_to_master` を呼ばずに TUI へ報告を書いて終える型の故障が実測されているため、**最終報告の自動転送**（後述）がこのマーカーを拾って master へ本文ごと届けます。
 
+> **CLI バージョン注意**: 検証済みは `codex-cli 0.146.0`（`CODEX_TRAITS.preflight.verifiedVersion`）で、実機は 0.153.4 に上がっているため起動のたびに警告が出ます（warning であって spawn は止まりません）。検証済みバージョンを上げる前に確認すべき 8 項目は `docs/codex/APPLY.md` §6 にあります。
+
 共通ポリシー（日本語・破壊的操作の禁止・秘密情報の扱い）は `~/.codex/AGENTS.md` に置きます。**ebi-team はこのファイルを書きません**。雛形は `docs/codex/AGENTS.md.template`、置き方と反映手順（どれに再起動が要るか）は `docs/codex/APPLY.md`、判断の根拠は `docs/codex-dev-role-plan.md` にあります。
 
 ### 画像生成役割 (imagegen)
