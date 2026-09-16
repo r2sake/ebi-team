@@ -67,7 +67,8 @@ job_id: guild-rpg-weapons
 ### 誤配送を出さないための錠前
 
 「最後の発言をそのまま送る」には**していない**。転送するのは `FINAL_REPORT_MARKERS`
-（現在は `imagegen_result` だけ）に当たったブロックのみで、さらに 2 段の錠前がある。
+（`imagegen_result` と、2026-09-17 に足した実装/調査役の `ebi_report`）に当たったブロックのみで、
+さらに 2 段の錠前がある。
 
 1. マーカーは**行頭**（インデントのみ許容）で、その行が `imagegen_result: v1` **だけ**であること
 2. 切り出したブロックに `job_id: <値>` が**行頭**で在ること
@@ -126,6 +127,25 @@ npm run build && npm start   # 本番。dev は npm run dev（tsx watch が拾�
 env -u EBI_ID EBI_IDLE_NOTIFY=on npm run e2e:reverse-notify   # E セクションが OK になる
 npm test                                                       # test/finalReport.test.ts
 ```
+
+## 5-2. `ebi_report`（実装/調査役・2026-09-17 追加）
+
+imagegen 以外の役割（`engineer-codex` / `researcher-codex` 等）にはこの保険が 1 件も掛かって
+いなかった（マーカーが `imagegen_result` だけだった）ため、同じ形で 1 件足した。
+
+```
+ebi_report: v1
+task_id: <master から渡された id>
+summary: …
+changes: …
+tests: …
+next: …
+```
+
+錠前は imagegen と同型: ①行頭が `ebi_report: v1` **だけ** ②ブロック内に行頭 `task_id: <値>`。
+役割プロンプトは様式を `ebi_report: v1 / task_id / summary / …` と**スラッシュ区切りの 1 行**で
+書くこと（コロン付きの `task_id:` を行頭に置かない＝エコーが転送されない）。
+様式の写しは `docs/codex/AGENTS.md.template` と `ebi-team.config.example.json` の役割プロンプトにある。
 
 ## 6. マーカーを増やすとき
 

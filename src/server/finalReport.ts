@@ -36,7 +36,13 @@ export interface FinalReportMarker {
 }
 
 /**
- * 既定のマーカー集合。今は imagegen の報告様式（src/server/imagegen.ts が SoT）だけ。
+ * 既定のマーカー集合。
+ * - `imagegen_result`: 画像生成役の報告様式（src/server/imagegen.ts が SoT）。
+ * - `ebi_report`: 実装/調査役（engineer-codex / researcher-codex 等）の報告様式（M-1）。
+ *   codex エビは reply_to_master を呼び忘れて TUI に報告を書いて終わる型の故障が実測されており
+ *   （docs/ops/codex-final-report-relay.md §1）、imagegen 以外の役割ではその保険が無かった。
+ *   様式の SoT は docs/codex/AGENTS.md.template と ebi-team.config.example.json の役割プロンプト。
+ *
  * 「所定のマーカーだけを転送する」ことが誤配送を抑える最大の担保なので、
  * 汎用の「最後の発言をそのまま送る」には**しない**。
  */
@@ -45,6 +51,13 @@ export const FINAL_REPORT_MARKERS: readonly FinalReportMarker[] = [
     id: "imagegen_result",
     start: /^imagegen_result:\s*v1$/,
     require: /^job_id:\s*\S/m,
+  },
+  {
+    // 第 2 の錠前は `task_id`（役割プロンプトのエコーでは `/ task_id /` とコロンが付かないため、
+    // TUI の折返し位置がどこであっても当たらない）。imagegen の job_id と同じ考え方。
+    id: "ebi_report",
+    start: /^ebi_report:\s*v1$/,
+    require: /^task_id:\s*\S/m,
   },
 ];
 
