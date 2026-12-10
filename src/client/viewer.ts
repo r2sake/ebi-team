@@ -1,5 +1,7 @@
 import type { ViewerRecord } from "../shared/protocol.ts";
 import { parseMarkdown, type MdBlock, type MdInline } from "./markdown.ts";
+import { findLocalPaths, wholeCodeAsPath } from "../shared/localPath.ts";
+import { pathLinkElement, revealPathEnabled } from "./pathLink.ts";
 
 /**
  * viewer（読み取り専用の md/txt/画像プレビュー）パネル。
@@ -148,11 +150,45 @@ export function viewerNeedsRender(prev: ViewerRecord | null, next: ViewerRecord 
   );
 }
 
+/** renderMarkdownInto のオプション。 */
+export interface RenderMarkdownOptions {
+  /**
+   * 文中・コード中のローカルのフルパス（/Users/…）を「押すと Finder で開く」リンクにするか
+   * （チャットの master の発言・TODO の詳細だけ。サーバが許した接続でなければ何もしない）。
+   */
+  pathLinks?: boolean;
+}
+
+/** 描画中だけ立てる「パスをリンクにする」フラグ（renderMarkdownInto は同期なので安全）。 */
+let linkPaths = false;
+
 /** markdown 文字列を AST 化し、el 配下へ安全な DOM として構築する。 */
-export function renderMarkdownInto(el: HTMLElement, src: string): void {
-  for (const block of parseMarkdown(src)) {
-    el.appendChild(buildBlock(block));
+export function renderMarkdownInto(el: HTMLElement, src: string, opts: RenderMarkdownOptions = {}): void {
+  const prev = linkPaths;
+  linkPaths = opts.pathLinks === true && revealPathEnabled();
+  try {
+    for (const block of parseMarkdown(src)) {
+      el.appendChild(buildBlock(block));
+    }
+  } finally {
+    linkPaths = prev;
   }
+}
+
+/** 文字列を、パスの部分だけリンクにしたノード列へ（パスが無ければテキストノード 1 個）。 */
+function textWithPaths(text: string): Node {
+  if (!linkPaths) return document.createTextNode(text);
+  const spans = findLocalPaths(text);
+  if (spans.length === 0) return document.createTextNode(text);
+  const frag = document.createDocumentFragment();
+  let pos = 0;
+  for (const sp of spans) {
+    if (sp.start > pos) frag.appendChild(document.createTextNode(text.slice(pos, sp.start)));
+    frag.appendChild(pathLinkElement(text.slice(sp.start, sp.end), sp.path));
+    pos = sp.end;
+  }
+  if (pos < text.length) frag.appendChild(document.createTextNode(text.slice(pos)));
+  return frag;
 }
 
 /** ブロック AST → 要素。 */
@@ -174,7 +210,7 @@ function buildBlock(block: MdBlock): HTMLElement {
       pre.className = "md-code";
       const code = document.createElement("code");
       if (block.lang) code.dataset.lang = block.lang;
-      code.textContent = block.value; // 生テキスト（textContent で安全）。
+      code.appendChild(textWithPaths(block.value)); // 生テキスト（テキストノードで安全）。
       pre.appendChild(code);
       return pre;
     }
@@ -234,11 +270,14 @@ function buildInline(node: MdInline): Node {
   switch (node.type) {
     case "text":
       // 生 HTML タグ等もここに来る。テキストノードなので実行されず文字列表示になる。
-      return document.createTextNode(node.value);
+      return textWithPaths(node.value);
     case "code": {
       const code = document.createElement("code");
       code.className = "md-inline-code";
-      code.textContent = node.value;
+      // 中身が丸ごと 1 本のパスなら空白入りでも全体をリンクに（`/Users/x/My Folder`）。
+      const whole = linkPaths ? wholeCodeAsPath(node.value) : null;
+      if (whole) code.appendChild(pathLinkElement(node.value, whole));
+      else code.appendChild(textWithPaths(node.value));
       return code;
     }
     case "strong": {

@@ -103,6 +103,7 @@ import {
   FileEditRequests,
 } from "./fileEditor.ts";
 import { startPtmxWatch } from "./ptmxWatch.ts";
+import { revealInFinder, RevealPathError } from "./revealPath.ts";
 import {
   loadAuthConfig,
   isTrustedLocal,
@@ -1191,12 +1192,23 @@ const wss = new WebSocketServer({
 // （ブラウザは WS に必ず Origin を付ける。エビの素の WS クライアントや、別サイトのページからの
 //  接続＝ CSWSH ではファイルを書かせない）。
 const browserConnections = new WeakSet<WebSocket>();
+// 接続ごとの「母艦ローカルのブラウザか」（loopback＋Host が localhost 等＋同一オリジン）。
+// パスを Finder で開く口（revealPath）はこれが true の接続だけに許す（スマホ・LAN から押しても
+// 母艦の Finder が開くだけなので、その端末にはリンク自体を出さない）。
+const localBrowserConnections = new WeakSet<WebSocket>();
 
 wss.on("connection", (ws, req) => {
   clients.add(ws);
   if (isSameOriginBrowser(req)) browserConnections.add(ws);
+  const canReveal = isSameOriginBrowser(req) && isTrustedLocal(req);
+  if (canReveal) localBrowserConnections.add(ws);
   // 接続直後にサーバ能力（監督が有効か）を送る。クライアントはこれで要約 UI の出し分けをする。
-  send(ws, { type: "capabilities", supervisor: supervisor.enabled, securityMode: SECURITY.mode });
+  send(ws, {
+    type: "capabilities",
+    supervisor: supervisor.enabled,
+    securityMode: SECURITY.mode,
+    revealPath: canReveal,
+  });
   // master が ui:"chat" なら、registry より**先に** state と直近の会話を送る。
   // クライアントは「chatState を受けた id＝chat モードの master」と判定して xterm ペインを
   // 作らない分岐に入るので、registry を先に送ると一瞬だけ PTY ペインが生えてしまう。
@@ -1353,6 +1365,21 @@ function handleClientMessage(ws: WebSocket, msg: ClientMessage): void {
           send(ws, { type: "notice", id: "viewer-open", text: `ファイルを開けません: ${(err as Error).message}` });
         }
       })();
+      break;
+    }
+    case "revealPath": {
+      // 発言中のパスを母艦の Finder で開く。母艦ローカルのブラウザの接続だけ・許可ルートは viewer と同じ。
+      const reqId = Number(msg.reqId) || 0;
+      if (!localBrowserConnections.has(ws)) {
+        send(ws, { type: "revealPathResult", reqId, ok: false, error: "この端末からは開けません" });
+        break;
+      }
+      void revealInFinder(msg.path, viewerRegistry.getRoots())
+        .then(() => send(ws, { type: "revealPathResult", reqId, ok: true }))
+        .catch((err) => {
+          const error = err instanceof RevealPathError ? err.message : "開けませんでした";
+          send(ws, { type: "revealPathResult", reqId, ok: false, error });
+        });
       break;
     }
     case "chatSend": {

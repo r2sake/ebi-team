@@ -259,6 +259,20 @@ export interface OpenViewerMessage {
 }
 
 /**
+ * チャットの発言・TODO の詳細に書かれたローカルのパスを、母艦の Finder で開く（クライアント → サーバ）。
+ * フォルダはそのフォルダを、ファイルは入っているフォルダでそのファイルを選んだ状態で開く。
+ * 許可ルート（EBI_VIEWER_ROOTS）配下だけ。母艦ローカルのブラウザの接続からだけ受ける。
+ * 結果は `revealPathResult` で返す。
+ */
+export interface RevealPathMessage {
+  type: "revealPath";
+  /** 画面側で振る番号（結果の突き合わせ用）。 */
+  reqId: number;
+  /** 開くパス（絶対パス）。 */
+  path: string;
+}
+
+/**
  * ファイル編集画面で 1 ファイルを開く（クライアント → サーバ）。
  * サーバは許可ルート（EBI_EDIT_ROOTS）配下に限定して検証し、**要求した接続にだけ**
  * `fileEditLoaded` で本文を返す（broadcast しない・チャットのログにも載せない）。
@@ -310,6 +324,7 @@ export type ClientMessage =
   | CloseViewerMessage
   | ListDirMessage
   | OpenViewerMessage
+  | RevealPathMessage
   | ChatSendMessage
   | ChatAnswerMessage
   | ChatStopMessage
@@ -413,6 +428,19 @@ export interface CapabilitiesMessage {
    * 起動後は変わらない（切り替えは再起動）。古いサーバは送らない＝未指定は standard 扱い。
    */
   securityMode?: "standard" | "secure";
+  /**
+   * この接続からパスを Finder で開けるか（母艦ローカルのブラウザの接続だけ true）。
+   * スマホ・LAN の端末では false＝画面はパスをリンクにしない。古いサーバは送らない＝ false 扱い。
+   */
+  revealPath?: boolean;
+}
+
+/** `revealPath` への応答。失敗時は error に短い理由。 */
+export interface RevealPathResultMessage {
+  type: "revealPathResult";
+  reqId: number;
+  ok: boolean;
+  error?: string;
 }
 
 /** ダッシュボード: エビ 1 体分の使用状況（cost/context/model）。 */
@@ -480,6 +508,7 @@ export interface DirListingMessage {
 }
 
 export type ServerMessage =
+  | RevealPathResultMessage
   | RegistryMessage
   | OutputMessage
   | ScrollbackMessage

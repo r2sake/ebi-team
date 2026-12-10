@@ -13,6 +13,7 @@ import {
   type ViewerRecord,
 } from "../shared/protocol.ts";
 import { backendBadge } from "../shared/backendBadge.ts";
+import { handleRevealPathResult, setRevealPathEnabled, setRevealPathSender } from "./pathLink.ts";
 
 // ===== DOM 参照 =====
 const stage = document.getElementById("stage") as HTMLElement;
@@ -204,6 +205,7 @@ function connect(): void {
 function sendMsg(msg: ClientMessage): void {
   if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
 }
+setRevealPathSender(sendMsg);
 
 // ===== サーバメッセージ処理 =====
 function handleServerMessage(msg: ServerMessage): void {
@@ -259,6 +261,8 @@ function handleServerMessage(msg: ServerMessage): void {
         const badge = document.getElementById("security-badge");
         if (badge) badge.hidden = msg.securityMode !== "secure";
       }
+      // 発言中のパスを Finder で開けるのは、サーバが許した接続（母艦ローカルの画面）だけ。
+      setRevealPathEnabled(msg.revealPath === true);
       // サーバ能力に応じて要約 UI の有無を切り替える。
       // 既存ペインは再生成して要約ボタンの有無を反映する（接続/再接続時のみ・低頻度）。
       if (msg.supervisor !== supervisorEnabled) {
@@ -267,6 +271,9 @@ function handleServerMessage(msg: ServerMessage): void {
       } else {
         supervisorEnabled = msg.supervisor;
       }
+      break;
+    case "revealPathResult":
+      handleRevealPathResult(msg);
       break;
     case "summary":
       clearSummarizing();

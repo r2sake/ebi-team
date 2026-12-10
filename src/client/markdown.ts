@@ -8,6 +8,8 @@
 // - XSS 安全: md 中の生 HTML（`<script>` 等）は特別扱いせず **text ノード**として返す。
 //   viewer.ts が text を textContent で描画するため、タグは文字列として表示される（実行されない）。
 
+import { findLocalPaths } from "../shared/localPath.ts";
+
 /** インライン要素の AST。 */
 export type MdInline =
   | { type: "text"; value: string }
@@ -43,6 +45,17 @@ export function parseInline(src: string): MdInline[] {
   };
   while (i < src.length) {
     const c = src[i];
+
+    // ローカルのフルパス（/Users/…）は 1 かたまりの text として取る。パスの中の `_` を
+    // 強調の記号と取り違えて分断しない（`…/2026_a_b.md` が斜体になってパスが切れていた）。
+    if (c === "/" && src.startsWith("/Users/", i)) {
+      const sp = findLocalPaths(src.slice(i))[0];
+      if (sp && sp.start === 0 && (i === 0 || !/[A-Za-z0-9_\-./~]/.test(src[i - 1]))) {
+        buf += sp.path;
+        i += sp.end;
+        continue;
+      }
+    }
 
     // インライン code: `...`（最短一致・内部は再解釈しない）。
     if (c === "`") {
