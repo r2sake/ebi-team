@@ -922,7 +922,8 @@ function buildItem(
       const row = bubbleRow("assistant");
       const bubble = div("chat-bubble assistant" + (item.streaming ? " streaming" : ""));
       const body = div("chat-md");
-      renderMarkdownInto(body, item.text);
+      // master の発言に書かれたローカルのパスは押すと Finder で開く（母艦ローカルの画面だけ）。
+      renderMarkdownInto(body, item.text, { pathLinks: true });
       bubble.append(meta("master", item.ts), body);
       if (item.streaming) bubble.appendChild(span("chat-caret", "▍"));
       if (replyable(item)) bubble.appendChild(replyButton(item, reply));

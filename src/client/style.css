@@ -1248,6 +1248,9 @@ button:hover { filter: brightness(1.07); }
 .chat-md table.md-table { border-collapse: collapse; font-size: 12px; display: block; overflow-x: auto; }
 .chat-md table.md-table th, .chat-md table.md-table td { border: 1px solid var(--border); padding: 4px 8px; }
 .chat-md a { color: var(--accent); }
+/* 押すと Finder で開くパス（色は既存のリンクのまま・コード枠の中では書体も枠のまま）。 */
+a.md-path { cursor: pointer; font: inherit; }
+.md-path-error { color: var(--muted); font-size: 11px; }
 
 /* ツール実行（既定は畳む）。 */
 .chat-tool, .chat-thinking {

@@ -204,7 +204,7 @@ export class TodoPanel {
     const body = div("todo-detail");
     if (item.detail) {
       const md = div("todo-md");
-      renderMarkdownInto(md, item.detail);
+      renderMarkdownInto(md, item.detail, { pathLinks: true });
       body.appendChild(md);
     }
 
